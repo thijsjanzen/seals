@@ -9,7 +9,7 @@
 #include <fstream>
 
 
-enum status {colony, traveling, foraging};
+enum status {colony, traveling, foraging, left_simulation};
 enum nursing_type {no_nursing, own_pup, allo_pup};
 
 struct parameters {
@@ -33,6 +33,8 @@ struct parameters {
     
     const double starvation_threshold = 3.7 * pow(M, 0.3);
     int exponent = 10; // lower value indicates higher starvation effect.
+    
+    const double base_pup_mortality = 0.001;
     
     
     const double alpha = ADL * EQ;
@@ -68,6 +70,11 @@ struct pup {
     void update(rnd_j& rnd,
                 const parameters& p) {
         if (alive) {
+            if (rnd.uniform() < p.base_pup_mortality) {
+                alive = false;
+                return;
+            }
+            
             days_since_fed++;
             auto prob_starvation = get_starvation_rate(p);
             if (rnd.uniform() < prob_starvation) {
@@ -92,6 +99,8 @@ struct mother {
     
     const size_t pup_index;
     bool found_pup;
+    bool pup_alive;
+    
     nursing_type nursing_type_;
     
     mother(size_t index,
@@ -100,6 +109,7 @@ struct mother {
         R = p.R_0;
         current_status = colony;
         found_pup = true;
+        pup_alive = true;
     }
     
     void update(std::vector<pup>& pups,
@@ -111,6 +121,7 @@ struct mother {
             case colony: feed_pup(pups, lonely_pups, p, rnd); break;
             case traveling: travel(p); break;
             case foraging: forage(p); break;
+            case left_simulation: break;
         }
     }
     
@@ -122,6 +133,7 @@ struct mother {
                 current_status = foraging;
             } else {
                 current_status = colony;
+                // upon arrival, they have not found their pup yet.
                 found_pup = false;
             }
         }
@@ -168,6 +180,13 @@ struct mother {
         R -= p.m_a; // metabolic rate ashore
         
         if (R <= p.R_a) {
+            
+            if (pup_alive == false) {
+                // they leave the simulation once theyr each low energy and don't have an alive pup anymore.
+                current_status = left_simulation;
+                return;
+            }
+            
             // start traveling
             current_status = traveling;
             days_traveling = p.travel_time;
@@ -178,9 +197,13 @@ struct mother {
     void find_pup(rnd_j& rndgen,
                   const std::vector<pup>& pups,
                   const parameters& p) {
-        // this can be made smarter.
-        if (rndgen.uniform() < p.pup_finding_prob) {
-            if (pups[pup_index].alive) found_pup = true;
+        // they only search if they haven't found their pup already.
+        if (found_pup == true) return;
+        
+        pup_alive = pups[pup_index].alive;
+        
+        if (rndgen.uniform() < p.pup_finding_prob && pup_alive == true) {
+            found_pup = true;
         } else {
             found_pup = false;
         }
@@ -267,18 +290,13 @@ struct simulation {
     
 };
 
-
-
-
-
-
-
 int main(int argc, const char * argv[]) {
     std::ofstream outfile("indiv.txt");
     outfile.close();
     
     std::ofstream sumfile("summary.txt");
     sumfile.close();
+    
     
   for (int expon = 2; expon <= 40; expon +=2) {
       std::cout << expon << "\n";
